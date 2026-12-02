@@ -2363,7 +2363,7 @@ if [ "$RC" = 127 ]; then pass "…and so is a file carrying the shim's marker li
 # The spawner's side (card #290): a process re-exec'd by follow_pointer inherits a PATH with the
 # OLD release's shim directory first. WATCHER_REAL_CLAUDE must still be the real binary, and the
 # plugin probe must return. Run in the background under a watchdog: on main this hangs.
-mkdir -p "$TMP/rel2/bin"; cp "$SPAWN" "$TMP/rel2/bin/spawn.sh"; chmod +x "$TMP/rel2/bin/spawn.sh"
+mkdir -p "$TMP/rel2/bin"; cp "$SPAWN" "$TMP/rel2/bin/spawn.sh"; chmod +x "$TMP/rel2/bin/spawn.sh"; cp "$HERE/app-env.sh" "$TMP/rel2/bin/app-env.sh"
 fresh_state; board_list $'37\tP1\tbuilder\t-\tCard thirty-seven'
 ( OLD_SPAWN="$SPAWN"; SPAWN="$TMP/rel2/bin/spawn.sh"
   PATH="$TMP/rel1/bin/shim:$TMP/rel2/bin/shim:$BIN:$PATH" WATCHER_CLAUDE_OVERRIDE=claude WATCHER_MAX_POLLS=1 run >/dev/null 2>&1 ) &
@@ -2494,6 +2494,7 @@ echo "36. card #106: a tick is pinned to its own folder; the next one follows th
 POINTER_ROOT="$(cd -P "$TMP" && pwd)/pointer-test"
 rm -rf "$POINTER_ROOT"; mkdir -p "$POINTER_ROOT/v1/bin" "$POINTER_ROOT/v2/bin"
 cp "$SPAWN" "$POINTER_ROOT/v1/bin/spawn.sh"; cp "$SPAWN" "$POINTER_ROOT/v2/bin/spawn.sh"
+cp "$HERE/app-env.sh" "$POINTER_ROOT/v1/bin/app-env.sh"; cp "$HERE/app-env.sh" "$POINTER_ROOT/v2/bin/app-env.sh"
 chmod +x "$POINTER_ROOT/v1/bin/spawn.sh" "$POINTER_ROOT/v2/bin/spawn.sh"
 POINTER="$POINTER_ROOT/pointer"
 ln -s "$POINTER_ROOT/v1" "$POINTER"

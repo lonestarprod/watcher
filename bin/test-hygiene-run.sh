@@ -75,6 +75,10 @@ export PATH="$BIN:$PATH"
 WDIR="$TMP/opt"
 mkdir -p "$WDIR/projects"
 export WATCHER_DIR="$WDIR"
+# a tick that runs this suite is itself under the App's credential helper; the cases set their own
+unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1 WATCHER_APP_PROJECT GH_APP_DIR
+STATE="$TMP/state"; export WATCHER_STATE_ROOT="$STATE"
+mkdir -p "$WDIR/bin"; cp "$HERE/app-env.sh" "$WDIR/bin/app-env.sh"
 
 # The fixture watcher's own agents/ (card #206): what a project's .claude/agents copies
 # are compared against. A git repo with one commit, so the finding line can name the
@@ -377,6 +381,48 @@ run
 if [ "$(rc)" = 0 ] && called "board file -R roloc/testproj"; then pass "HYGIENE=1, no hygiene.sh, a drifted copy: a card is filed"; else flunk "watcher-only sweep filed nothing" "rc=$(rc) $(cat "$TMP/out")"; fi
 grep -q 'usability.md` differs' "$TMP/last-body" && pass "…naming the file" || flunk "body does not name usability.md" "$(cat "$TMP/last-body" 2>/dev/null)"
 grep -q "the watcher's own checks" "$TMP/last-body" && pass "…under the watcher's own header" || flunk "no header on a watcher-only body" "$(cat "$TMP/last-body" 2>/dev/null)"
+
+# 20. (card #310) The private repos refuse an anonymous fetch. A `git` stand-in answers a fetch
+#     the way GitHub does — "could not read Username" — unless the credential helper that
+#     bin/app-env.sh sets (bin/shim/gh-credential) is configured; everything else is real git.
+REALGIT="$(command -v git)"; export REALGIT
+GITSTUB="$TMP/gitstub"; mkdir -p "$GITSTUB"
+cat > "$GITSTUB/git" <<'STUB'
+#!/usr/bin/env bash
+case " $* " in
+  *" fetch "*)
+    case "${GIT_CONFIG_VALUE_1:-}" in
+      *shim/gh-credential) echo "fetch with ${GIT_CONFIG_VALUE_1} app=${WATCHER_APP_PROJECT:-}" >> "$TMP/git-fetches" ;;
+      *) if [ -f "$TMP/git-fetch-refused" ]; then
+           echo "fatal: could not read Username for 'https://github.com': terminal prompts disabled" >&2; exit 128
+         fi ;;
+    esac ;;
+esac
+exec "$REALGIT" "$@"
+STUB
+chmod +x "$GITSTUB/git"
+APPS="$TMP/apps"; export WATCHER_APPS_DIR="$APPS"
+runstub() { : > "$CALLS"; rm -f "$TMP/git-fetches"; PATH="$GITSTUB:$PATH" bash "$HYGRUN" testproj > "$TMP/out" 2>&1; echo $? > "$TMP/rc"; }
+
+fresh; no_agent_copies; hygiene_fixture bin; exitcode 0; rm -rf "$APPS"; mkdir -p "$APPS/testproj"; touch "$TMP/git-fetch-refused"
+runstub
+if [ "$(rc)" = 0 ] && out_has "clean"; then pass "an origin that refuses anonymous fetches, an Apps folder: the sweep fetches through gh-credential and goes on"; else flunk "app fetch failed" "rc=$(rc) $(cat "$TMP/out")"; fi
+grep -q "fetch with !$WDIR/bin/shim/gh-credential app=testproj" "$TMP/git-fetches" && pass "…as the project's own App, not the unit's fixed one" || flunk "no App helper on the fetch" "$(cat "$TMP/git-fetches" 2>/dev/null)"
+[ "$(grep -c '^fetch with' "$TMP/git-fetches")" -ge 2 ] && pass "…and the sweep's own checkout fetches with it too" || flunk "checkout fetch had no helper" "$(cat "$TMP/git-fetches")"
+
+# 20b. No Apps folder for the project: the refusal is reported with git's own reason
+fresh; no_agent_copies; hygiene_fixture bin; exitcode 0; rm -rf "$APPS"; touch "$TMP/git-fetch-refused"
+runstub
+[ "$(rc)" = 2 ] && pass "no Apps folder and a refusing origin: exit 2" || flunk "wanted exit 2" "rc=$(rc)"
+out_has "could not fetch origin/main for $TMP/project-root: fatal: could not read Username for 'https://github.com': terminal prompts disabled" \
+  && pass "…and the journal line carries git's own last line" || flunk "git's reason missing" "$(cat "$TMP/out")"
+
+# 20c. The failure is kept for the digest; a run that works clears it
+FAILF="$STATE/hygiene-testproj.fails"
+if [ -f "$FAILF" ] && grep -q "could not fetch origin/main" "$FAILF"; then pass "a run that could not run leaves a line for the digest"; else flunk "no fails line" "$(cat "$FAILF" 2>/dev/null)"; fi
+fresh; no_agent_copies; hygiene_fixture bin; exitcode 0; rm -f "$TMP/git-fetch-refused"; rm -rf "$APPS"
+runstub
+[ "$(rc)" = 0 ] && [ ! -e "$FAILF" ] && pass "…and a run that works clears it" || flunk "fails file survived a good run" "rc=$(rc) $(cat "$FAILF" 2>/dev/null)"
 
 echo
 if [ "$fail" -eq 0 ]; then
