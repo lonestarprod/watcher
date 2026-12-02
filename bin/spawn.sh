@@ -213,15 +213,9 @@ PROJECT_REPO="${PROJECT_REPO:-$(git -C "$WATCHER_ROOT" remote get-url origin 2>/
 # first resets the list, so a leftover `gh auth setup-git` helper for the old bot account is
 # never asked. With no such folder nothing here runs and the box is exactly as it was.
 WATCHER_APPS_DIR="${WATCHER_APPS_DIR:-/etc/watcher/apps}"
-if [ -n "$PROJECT_REPO" ] && [ -d "$WATCHER_APPS_DIR/${PROJECT_REPO##*/}" ]; then
-  export WATCHER_APP_PROJECT="${PROJECT_REPO##*/}" GH_APP_DIR="$WATCHER_APPS_DIR/${PROJECT_REPO##*/}"
-  if app_id="$("$WATCHER_HERE/gh-app-token.sh" "$WATCHER_APP_PROJECT" author --identity 2>/dev/null)" && [ -n "$app_id" ]; then
-    export GIT_AUTHOR_NAME="${app_id%% <*}" GIT_COMMITTER_NAME="${app_id%% <*}"
-    app_mail="${app_id#*<}"; export GIT_AUTHOR_EMAIL="${app_mail%>}" GIT_COMMITTER_EMAIL="${app_mail%>}"
-  fi
-  export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
-         GIT_CONFIG_KEY_1=credential.helper GIT_CONFIG_VALUE_1="!$WATCHER_HERE/shim/gh-credential"
-fi
+# shellcheck source=app-env.sh
+. "$WATCHER_HERE/app-env.sh"
+watcher_app_env "$PROJECT_REPO" "$WATCHER_HERE" --identity
 WATCHER_CLAUDE="${WATCHER_CLAUDE:-claude}"
 # What a tick's SHELL finds as `claude` is bin/shim/claude, not the binary: Claude Code strips
 # CLAUDE_CODE_OAUTH_TOKEN from the environment of every Bash tool call, so a `claude` the tick

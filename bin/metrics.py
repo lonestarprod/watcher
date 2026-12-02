@@ -428,19 +428,51 @@ def digest_line(lane, ticks, now=None):
             f"**{this_row['died']}** {deaths(this_row)} ({last_row['died']})")
 
 
-def format_digest(dirs, now=None):
+def hygiene_lines(root):
+    """One bullet per project whose weekly hygiene sweep could not run on two or more
+    different days in a row (card #310). `bin/hygiene-run.sh` appends `<date> <its journal
+    line>` to `<root>/hygiene-<project>.fails` each time it exits 2 and removes the file on
+    any run that gets through, so what is in the file is, by construction, the unbroken
+    run of failures. A sweep that cannot run is otherwise only a journal line, and one sat
+    that way for two weeks."""
+    out = []
+    for f in sorted(glob.glob(os.path.join(root, "hygiene-*.fails"))):
+        project = os.path.basename(f)[len("hygiene-"):-len(".fails")]
+        try:
+            rows = [ln.split(" ", 1) for ln in open(f, encoding="utf-8", errors="replace").read().splitlines() if ln.strip()]
+        except OSError:
+            continue
+        days = sorted({r[0] for r in rows})
+        if len(days) < 2:
+            continue
+        reason = rows[-1][1] if len(rows[-1]) > 1 else "no reason recorded"
+        reason = reason.split(": ", 1)[-1] if reason.startswith("hygiene(") else reason
+        if len(reason) > 160:
+            reason = reason[:157] + "..."
+        out.append(f"- ⚠️ **{project}**: the weekly hygiene sweep could not run on {len(days)} days in a row "
+                   f"(since {days[0]}). Last: {reason}")
+    return out
+
+
+def format_digest(dirs, now=None, hygiene_root=None):
     lines = ["🤖 **FYI:** the loop's numbers for the week just ended."]
     for d in dirs:
         lane = os.path.basename(os.path.normpath(d))
         lines.append("- " + digest_line(lane, load_lane(d), now=now))
+    if hygiene_root:
+        lines.extend(hygiene_lines(hygiene_root))
     return "\n".join(lines)
+
+
+def state_root():
+    return os.environ.get("WATCHER_STATE_ROOT") or os.path.expanduser("~/.local/state/watcher")
 
 
 def default_dirs():
     """Every lane under `WATCHER_STATE_ROOT` (default `~/.local/state/watcher`, the same
     default `bin/detect.sh` and `deploy/autodeploy.sh` read) — what `--digest` covers when
     `deploy/watcher-metrics.service` runs it with no `<state-dir>` named on the line."""
-    root = os.environ.get("WATCHER_STATE_ROOT") or os.path.expanduser("~/.local/state/watcher")
+    root = state_root()
     return sorted(d for d in glob.glob(os.path.join(root, "*")) if os.path.isdir(d))
 
 
@@ -449,6 +481,7 @@ def main(argv):
     digest = False
     do_post = False
     dirs = []
+    hygiene_root = None
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -472,6 +505,7 @@ def main(argv):
             dirs.append(a)
         i += 1
     if not dirs and digest:
+        hygiene_root = state_root()
         dirs = default_dirs()
         if not dirs:
             # The service's own run, not a usage error: a box with no lane under
@@ -485,7 +519,7 @@ def main(argv):
         sys.exit("metrics.py: --post needs --digest")
 
     if digest:
-        text = format_digest(dirs)
+        text = format_digest(dirs, hygiene_root=hygiene_root)
         print(text)
         if do_post and notify.enabled():
             ok = notify.post("digest", {"number": 0, "title": "Weekly digest", "url": ""},

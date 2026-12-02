@@ -35,10 +35,11 @@
 #
 # On a finding (exit 1): dedupe against an already-open card by title and comment the
 # fresh list there, or file a new one straight into Ready. On exit 0: nothing. On exit 2
-# ("could not run") or any setup failure: one clear line to stderr/the journal and exit 2
-# — no card, nothing to Discord (CLAUDE.md: a post happens for stuck, broken, or the
-# Monday digest; a sweep that could not run is a `systemctl status`/`journalctl` fact, not
-# a new kind of alert).
+# ("could not run") or any setup failure: one clear line to stderr/the journal and exit 2,
+# and the line is kept in $WATCHER_STATE_ROOT/hygiene-<project>.fails (a clean or filed
+# run removes it). One failure is a journal fact; two on different days in a row is what
+# `bin/metrics.py --digest` puts in the Monday digest, because a sweep nobody hears about
+# stayed down for two weeks (card #310: it fetched without the App's login).
 set -uo pipefail
 
 WATCHER_DIR="${WATCHER_DIR:-/opt/watcher}"
@@ -47,7 +48,20 @@ PROJECT="${1:?usage: hygiene-run.sh <project>}"
 # gh as the box's author App, like a tick's (card #273), for any project: it is installed on every organization repo; no Apps set up, the shim changes nothing.
 export PATH="$WATCHER_DIR/bin/shim:$PATH" WATCHER_APP_PROJECT="${WATCHER_APP_PROJECT:-watcher}"
 
-say() { printf '%s hygiene(%s): %s\n' "$(date -u +%FT%TZ)" "$PROJECT" "$*"; }
+LAST_SAY=""
+say() { LAST_SAY="$*"; printf '%s hygiene(%s): %s\n' "$(date -u +%FT%TZ)" "$PROJECT" "$*"; }
+
+# A run that could not run leaves one line behind for the Monday digest; any other end
+# clears them, so "in a row" is what the file holds.
+FAILS="${WATCHER_STATE_ROOT:-/home/watcher/.local/state/watcher}/hygiene-$PROJECT.fails"
+finish() {
+  case "$?" in
+    2) mkdir -p "$(dirname "$FAILS")" 2>/dev/null \
+         && printf '%s %s\n' "$(date -u +%F)" "$LAST_SAY" >> "$FAILS" 2>/dev/null ;;
+    *) rm -f "$FAILS" 2>/dev/null ;;
+  esac
+}
+trap finish EXIT
 
 PROJECT_ENV="$WATCHER_DIR/projects/$PROJECT.env"
 [ -f "$PROJECT_ENV" ] || { say "no $PROJECT_ENV; nothing configured"; exit 2; }
@@ -59,8 +73,15 @@ PROJECT_ENV="$WATCHER_DIR/projects/$PROJECT.env"
 : "${BOARD_NUMBER:?$PROJECT_ENV sets no BOARD_NUMBER}"
 [ -d "$PROJECT_ROOT/.git" ] || { say "$PROJECT_ROOT is not a checkout"; exit 2; }
 
-git -C "$PROJECT_ROOT" fetch -q origin main 2>/dev/null \
-  || { say "could not fetch origin/main for $PROJECT_ROOT"; exit 2; }
+# Fetched as the project's own App, like a tick (card #310): the private repos refuse an
+# anonymous fetch, and the unit's WATCHER_APP_PROJECT is fixed to watcher. The checkout's
+# own fetches below, and hygiene.sh's `fetch --prune`, inherit the same helper.
+# shellcheck source=app-env.sh
+. "$WATCHER_DIR/bin/app-env.sh"
+watcher_app_env "$PROJECT_REPO" "$WATCHER_DIR/bin"
+export GIT_TERMINAL_PROMPT=0
+fetch_err="$(git -C "$PROJECT_ROOT" fetch -q origin main 2>&1)" \
+  || { say "could not fetch origin/main for $PROJECT_ROOT: $(printf '%s\n' "$fetch_err" | tail -1)"; exit 2; }
 ref="$(git -C "$PROJECT_ROOT" rev-parse origin/main 2>/dev/null)" \
   || { say "no origin/main in $PROJECT_ROOT"; exit 2; }
 real_origin="$(git -C "$PROJECT_ROOT" remote get-url origin 2>/dev/null)" \
@@ -81,9 +102,9 @@ if [ ! -d "$CHECKOUT/.git" ]; then
 fi
 git -C "$CHECKOUT" remote set-url origin "$real_origin" \
   || { say "could not point $CHECKOUT's origin at $real_origin"; exit 2; }
-if ! git -C "$CHECKOUT" fetch -q origin "$ref" 2>/dev/null \
-   || ! git -C "$CHECKOUT" checkout -q --detach "$ref" 2>/dev/null; then
-  say "could not check out $ref in $CHECKOUT"
+if ! co_err="$(git -C "$CHECKOUT" fetch -q origin "$ref" 2>&1)" \
+   || ! co_err="$(git -C "$CHECKOUT" checkout -q --detach "$ref" 2>&1)"; then
+  say "could not check out $ref in $CHECKOUT: $(printf '%s\n' "$co_err" | tail -1)"
   exit 2
 fi
 git -C "$CHECKOUT" clean -q -fdx

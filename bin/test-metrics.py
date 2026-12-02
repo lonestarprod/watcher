@@ -389,6 +389,24 @@ with contextlib.redirect_stdout(buf3):
     metrics.main(["--digest"])
 check("--digest alone (no dirs) discovered alpha and beta from WATCHER_STATE_ROOT",
       "alpha" in buf3.getvalue() and "beta" in buf3.getvalue(), buf3.getvalue())
+# Card #310: a hygiene sweep that could not run on two different days in a row is one digest
+# line; one failure, or two on the same day, is not.
+with open(os.path.join(DROOT, "hygiene-riffmap.fails"), "w") as f:
+    f.write("2026-11-23 could not fetch origin/main for /p/riffmap: fatal: could not read Username\n"
+            "2026-11-30 could not fetch origin/main for /p/riffmap: fatal: could not read Username\n")
+with open(os.path.join(DROOT, "hygiene-riffmap-site.fails"), "w") as f:
+    f.write("2026-11-30 could not fetch origin/main for /p/riffmap-site: fatal: nope\n")
+with open(os.path.join(DROOT, "hygiene-azeroth-rewind.fails"), "w") as f:
+    f.write("2026-11-30 one try\n2026-11-30 and another, same day\n")
+buf3b = io.StringIO()
+with contextlib.redirect_stdout(buf3b):
+    metrics.main(["--digest"])
+check("two failed days in a row for one project: one line in the digest, naming it and git's reason",
+      "**riffmap**: the weekly hygiene sweep could not run on 2 days in a row (since 2026-11-23)" in buf3b.getvalue()
+      and "could not read Username" in buf3b.getvalue(), buf3b.getvalue())
+check("…one failure, or two on the same day, is not in it",
+      "riffmap-site" not in buf3b.getvalue() and "azeroth-rewind" not in buf3b.getvalue(), buf3b.getvalue())
+check("…and the hygiene files are never read as lanes", "hygiene-riffmap" not in buf3b.getvalue().replace("**riffmap**", ""))
 if old_root is None:
     os.environ.pop("WATCHER_STATE_ROOT", None)
 else:

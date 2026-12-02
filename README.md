@@ -45,6 +45,7 @@ probes and a classifier, and the day that was tried it cost more than the featur
     bin/hygiene.sh        the weekly debt sweep: stale branches, old TODOs, orphan scripts, dead doc
                           links; bin/hygiene-run.sh runs it on the box every Monday and files one
                           card from it (see "The weekly hygiene card")
+    bin/app-env.sh        act as a project's own author App: gh token and git credential helper (spawn, hygiene)
     bin/hygiene-run.sh    runs a project's own hygiene.sh on the box, adds the watcher's own
                           section (agent copies behind the watcher's agents/) and files/moves
                           its card; deploy/watcher-hygiene@.service, .timer, per project,
@@ -483,7 +484,12 @@ needed any more: the week's debt is paid with nobody moving a card. (The timer r
 `bin/hygiene-run.sh` outside a lane, and the script puts the `gh` shim on its own `PATH` —
 the same as the floor page, the detector and the deployer's own check-run read, card
 [#273](https://github.com/lonestarprod/watcher/issues/273). A fork with no Apps set up
-uses whatever `gh auth login` its `watcher` user holds.) While a hygiene card
+uses whatever `gh auth login` its `watcher` user holds.) The sweep also fetches each project as
+that project's own author App, the way a tick does (`bin/app-env.sh`, sourced by `bin/spawn.sh`
+too): the private repos refuse an anonymous fetch, and for two Mondays the sweep stopped at its
+first step with nobody told (card [#310](https://github.com/lonestarprod/watcher/issues/310)).
+A sweep that could not run leaves its journal line in `hygiene-<project>.fails` under the state
+root; two failed days in a row put one line in the Monday digest, and a good run clears it. While a hygiene card
 is open the next sweep comments the fresh list on it instead of filing a second one. The
 same script runs on riffmap ([lonestarprod/riffmap#711](https://github.com/lonestarprod/riffmap/pull/711))
 and riffmap-site ([lonestarprod/riffmap-site#54](https://github.com/lonestarprod/riffmap-site/pull/54)) —
